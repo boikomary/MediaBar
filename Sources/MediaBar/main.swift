@@ -314,8 +314,8 @@ final class NowPlayingController: NSViewController {
         sourceButton.title = ""
         sourceButton.target = self
         sourceButton.action = #selector(openSource)
-        sourceButton.toolTip = "Open Music Source"
-        sourceButton.setAccessibilityLabel("Open Music Source")
+        sourceButton.toolTip = "Open playing source"
+        sourceButton.setAccessibilityLabel("Open playing source")
         sourceButton.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(sourceButton, positioned: .above, relativeTo: nil)
         NSLayoutConstraint.activate([
