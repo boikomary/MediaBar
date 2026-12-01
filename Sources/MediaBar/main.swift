@@ -46,6 +46,12 @@ final class MediaController {
             DispatchQueue.main.async { completion(track) }
         }
     }
+    func seek(_ seconds: Double, completion: @escaping (Track?) -> Void) {
+        queue.async {
+            _ = self.run(["seek", String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), seconds)])
+            self.refresh(completion)
+        }
+    }
     func command(_ id: Int, completion: @escaping (Track?) -> Void) {
         queue.async {
             _ = self.run(["send", String(id)])
@@ -118,6 +124,23 @@ final class MarqueeButton: NSButton {
     }
 }
 
+final class SeekSlider: NSSlider {
+    var isScrubbing = false
+    var onPreview: ((Double) -> Void)?
+    var onCommit: ((Double) -> Void)?
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
+        isScrubbing = true
+        super.mouseDown(with: event)
+        isScrubbing = false
+        onCommit?(doubleValue)
+    }
+    @objc func changed() {
+        onPreview?(doubleValue)
+        if !isScrubbing { onCommit?(doubleValue) }
+    }
+}
+
 final class NowPlayingController: NSViewController {
     private let artwork = NSImageView()
     private let song = NSTextField(wrappingLabelWithString: "")
@@ -125,10 +148,12 @@ final class NowPlayingController: NSViewController {
     private let previous = NSButton()
     private let toggle = NSButton()
     private let next = NSButton()
-    private let progress = NSProgressIndicator()
+    private let progress = SeekSlider()
     private let elapsed = NSTextField(labelWithString: "")
     private let remaining = NSTextField(labelWithString: "")
     var onCommand: ((Int) -> Void)?
+    var onSeek: ((Double) -> Void)?
+    private var seekPending: (position: Double, deadline: Date)?
     private var track: Track?
     private var lastArtwork: String?
     private var displayedPlaying = false
@@ -182,11 +207,21 @@ final class NowPlayingController: NSViewController {
         let controls = NSStackView(views: [previous, toggle, next])
         controls.orientation = .horizontal
         controls.spacing = 18
-        progress.style = .bar
-        progress.isIndeterminate = false
+        progress.sliderType = .linear
         progress.minValue = 0
         progress.maxValue = 1
         progress.controlSize = .small
+        progress.isContinuous = true
+        progress.target = progress
+        progress.action = #selector(SeekSlider.changed)
+        progress.setAccessibilityLabel("Playback position")
+        progress.onPreview = { [weak self] value in self?.showPosition(value) }
+        progress.onCommit = { [weak self] value in
+            guard let self, self.track?.supports(24) == true else { return }
+            self.seekPending = (value, Date().addingTimeInterval(2))
+            self.showPosition(value)
+            self.onSeek?(value)
+        }
         progress.widthAnchor.constraint(equalToConstant: 304).isActive = true
         let times = NSStackView(views: [elapsed, remaining])
         times.orientation = .horizontal
@@ -232,7 +267,19 @@ final class NowPlayingController: NSViewController {
         setPlayback(playingOverride ?? (track?.playing == true))
         let position = max(0, track?.elapsedTime ?? 0)
         let total = max(0, track?.duration ?? 0)
-        progress.doubleValue = total > 0 ? min(1, position / total) : 0
+        progress.isEnabled = total > 0 && total.isFinite && track?.supports(24) == true
+        guard !progress.isScrubbing else { return }
+        progress.maxValue = total.isFinite && total > 0 ? total : 1
+        if let pending = seekPending,
+           abs(position - pending.position) < 2 || Date() >= pending.deadline {
+            seekPending = nil
+        }
+        let visible = min(progress.maxValue, seekPending?.position ?? position)
+        progress.doubleValue = visible
+        showPosition(visible)
+    }
+    private func showPosition(_ position: Double) {
+        let total = max(0, track?.duration ?? 0)
         elapsed.stringValue = format(position)
         remaining.stringValue = total > 0 ? "−" + format(max(0, total - position)) : ""
     }
@@ -288,6 +335,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover.contentSize = NSSize(width: 340, height: 190)
         popover.contentViewController = nowPlaying
         nowPlaying.onResize = { [weak self] size in self?.popover.contentSize = size }
+        nowPlaying.onSeek = { [weak self] seconds in
+            self?.media.seek(seconds) { [weak self] result in
+                if let result { self?.render(result) }
+            }
+        }
         nowPlaying.onCommand = { [weak self] id in
             if (0...2).contains(id) { self?.togglePlayback() }
             else { self?.media.command(id) { [weak self] in self?.render($0) } }
