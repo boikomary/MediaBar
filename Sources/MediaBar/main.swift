@@ -55,6 +55,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let media = MediaController()
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let stack = NSStackView()
+    private let leadingSeparator = NSBox()
+    private let trailingSeparator = NSBox()
     private let titleButton = NSButton()
     private let previous = NSButton()
     private let toggle = NSButton()
@@ -80,13 +82,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         titleButton.lineBreakMode = .byTruncatingTail
         titleButton.target = self
         titleButton.action = #selector(showMenu)
+        configureSeparator(leadingSeparator)
         stack.addArrangedSubview(titleButton)
         configure(previous, symbol: "backward.end.fill", action: #selector(previousTrack), label: "Previous")
         configure(toggle, symbol: "play.fill", action: #selector(togglePlayback), label: "Play or pause")
         configure(next, symbol: "forward.end.fill", action: #selector(nextTrack), label: "Next")
+        configureSeparator(trailingSeparator)
         render(nil)
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refresh() }
+    }
+
+    private func configureSeparator(_ separator: NSBox) {
+        separator.boxType = .custom
+        separator.borderWidth = 0
+        separator.fillColor = NSColor.labelColor.withAlphaComponent(0.25)
+        separator.translatesAutoresizingMaskIntoConstraints = false
+        separator.widthAnchor.constraint(equalToConstant: 1).isActive = true
+        separator.heightAnchor.constraint(equalToConstant: 16).isActive = true
+        stack.addArrangedSubview(separator)
     }
 
     private func configure(_ button: NSButton, symbol: String, action: Selector, label: String) {
@@ -115,6 +129,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let hasTrack = !label.isEmpty
         titleButton.title = hasTrack ? label : (media.available ? "♫" : "MediaBar ⚠")
         titleButton.toolTip = hasTrack ? label : "MediaBar"
+        leadingSeparator.isHidden = !hasTrack
+        trailingSeparator.isHidden = !hasTrack
         previous.isHidden = !hasTrack
         toggle.isHidden = !hasTrack
         next.isHidden = !hasTrack
@@ -127,7 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Explicit width keeps very long titles from expanding the menu bar.
         titleButton.constraints.filter { $0.firstAttribute == .width }.forEach { $0.isActive = false }
         titleButton.widthAnchor.constraint(equalToConstant: width).isActive = true
-        item.length = width + (hasTrack ? 88 : 8)
+        item.length = width + (hasTrack ? 100 : 8)
     }
 
     @objc private func previousTrack() { media.command(5) { [weak self] in self?.render($0) } }
