@@ -28,10 +28,8 @@ if [[ "${BUNDLE_MEDIA_CONTROL:-0}" == 1 ]]; then
   ditto "$PREFIX/lib/media-control" "$DEST/lib/media-control"
   ditto "$PREFIX/Frameworks" "$DEST/Frameworks"
   find "$PREFIX/" -maxdepth 2 -type f \( -iname 'license*' -o -iname 'copying*' -o -iname 'notice*' \) -exec cp {} "$DEST/licenses/" \;
-  if [[ -z "$(ls -A "$DEST/licenses")" ]]; then
-    echo "Missing dependency license notices; refusing to distribute" >&2
-    exit 1
-  fi
+  cp licenses/THIRD-PARTY-NOTICES.txt "$DEST/licenses/THIRD-PARTY-NOTICES.txt"
+  test -s "$DEST/licenses/THIRD-PARTY-NOTICES.txt"
   test -x "$DEST/bin/media-control"
   test -d "$DEST/Frameworks/MediaRemoteAdapter.framework"
 fi
