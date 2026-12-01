@@ -230,7 +230,7 @@ final class SeekSlider: NSSlider {
 
 final class NowPlayingController: NSViewController {
     private let artwork = NSImageView()
-    private let volumeSlider = SeekSlider()
+    private let volumeSlider = SeekSlider(frame: NSRect(x: 0, y: 0, width: 20, height: 104))
     private let volumeIcon = NSImageView()
     var onVolume: ((Double) -> Void)?
     var onVolumeRefresh: (() -> Void)?
@@ -355,6 +355,8 @@ final class NowPlayingController: NSViewController {
         root.widthAnchor.constraint(equalToConstant: 304).isActive = true
         root.spacing = 8
         root.translatesAutoresizingMaskIntoConstraints = false
+        volumeSlider.sliderType = .linear
+        volumeSlider.isVertical = true
         volumeSlider.minValue = 0
         volumeSlider.maxValue = 1
         volumeSlider.controlSize = .small
