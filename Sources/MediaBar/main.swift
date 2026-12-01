@@ -132,6 +132,9 @@ final class NowPlayingController: NSViewController {
     private var track: Track?
     private var lastArtwork: String?
     private var displayedPlaying = false
+    private var songHeight: NSLayoutConstraint?
+    var onResize: ((NSSize) -> Void)?
+    private var currentTitle: String?
     override func loadView() {
         view = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 190))
         artwork.imageScaling = .scaleProportionallyUpOrDown
@@ -141,8 +144,20 @@ final class NowPlayingController: NSViewController {
         artwork.widthAnchor.constraint(equalToConstant: 92).isActive = true
         artwork.heightAnchor.constraint(equalToConstant: 92).isActive = true
         song.font = .systemFont(ofSize: 14, weight: .semibold)
-        song.maximumNumberOfLines = 2
-        song.lineBreakMode = .byTruncatingTail
+        song.isEditable = false
+        song.isSelectable = false
+        song.refusesFirstResponder = true
+        song.maximumNumberOfLines = 0
+        song.lineBreakMode = .byWordWrapping
+        song.cell?.wraps = true
+        song.cell?.isScrollable = false
+        song.preferredMaxLayoutWidth = 200
+        song.widthAnchor.constraint(equalToConstant: 200).isActive = true
+        let height = song.heightAnchor.constraint(equalToConstant: 18)
+        height.isActive = true
+        songHeight = height
+        artist.isSelectable = false
+        artist.refusesFirstResponder = true
         artist.textColor = .secondaryLabelColor
         artist.font = .systemFont(ofSize: 11)
         artist.lineBreakMode = .byTruncatingTail
@@ -195,7 +210,17 @@ final class NowPlayingController: NSViewController {
     func update(_ track: Track?, playingOverride: Bool? = nil) {
         _ = view
         self.track = track
-        song.stringValue = track?.title ?? "Nothing playing"
+        let title = track?.title ?? "Nothing playing"
+        if currentTitle != title {
+            currentTitle = title
+            song.stringValue = title
+            let measured = song.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 200, height: 10000)).height ?? 18
+            let height = max(18, ceil(measured) + 2)
+            songHeight?.constant = height
+            let size = NSSize(width: 340, height: max(190, 98 + height + 22))
+            view.frame.size = size
+            onResize?(size)
+        }
         artist.stringValue = track?.artist ?? ""
         if track?.artworkData != lastArtwork || artwork.image == nil {
             lastArtwork = track?.artworkData
@@ -262,6 +287,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover.behavior = .transient
         popover.contentSize = NSSize(width: 340, height: 190)
         popover.contentViewController = nowPlaying
+        nowPlaying.onResize = { [weak self] size in self?.popover.contentSize = size }
         nowPlaying.onCommand = { [weak self] id in
             if (0...2).contains(id) { self?.togglePlayback() }
             else { self?.media.command(id) { [weak self] in self?.render($0) } }
