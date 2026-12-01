@@ -53,7 +53,14 @@ The tab-matching implementation targets Brave, Chrome, Edge, Vivaldi and Chromiu
 
 ### Download the app (no Terminal required)
 
-Visit [GitHub Releases](https://github.com/boikomary/MediaBar/releases) and download the DMG for your Mac when a build is available. Choose `arm64` for Apple Silicon; Intel builds are not yet verified.
+Download version 1.0.0 from the [Releases/1.0.0 folder](Releases/1.0.0) once both installers have been built and published:
+
+| Mac | Download |
+| --- | --- |
+| Apple Silicon (M1 and later) | [MediaBar-arm64.dmg](https://github.com/boikomary/MediaBar/raw/refs/heads/main/Releases/1.0.0/MediaBar-arm64.dmg) |
+| Intel | [MediaBar-x86_64.dmg](https://github.com/boikomary/MediaBar/raw/refs/heads/main/Releases/1.0.0/MediaBar-x86_64.dmg) |
+
+The download links become available after the first successful build. Intel compatibility has not yet been verified.
 
 1. Open the downloaded DMG.
 2. Drag MediaBar into Applications.
@@ -61,7 +68,7 @@ Visit [GitHub Releases](https://github.com/boikomary/MediaBar/releases) and down
 
 The packaged app includes media-control; no Homebrew or Xcode installation is required. Preview builds are ad-hoc signed, not Apple-notarized. macOS may block the first launch; review the warning and, if you trust the download, approve it in System Settings → Privacy & Security. Only download from this repository.
 
-### Build from source (optional)
+### Install via Terminal (build from source)
 
 #### Developer requirements
 
@@ -120,7 +127,7 @@ MediaBar is written in Swift using AppKit. It reads playback metadata and sends 
 - Configurable menu bar title width and controls.
 - Launch at login.
 - Broader compatibility testing.
-- Automated builds and packaged GitHub releases.
+- Verify packaged installers on Apple Silicon and Intel.
 - Easier installation through Homebrew.
 
 ## Contributing
