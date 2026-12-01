@@ -79,17 +79,6 @@ open dist/MediaBar.app
 
 The build script creates an ad-hoc signed application bundle in `dist/MediaBar.app`. MediaBar runs in the menu bar without a Dock icon.
 
-### Update an existing installation
-
-Run from the cloned repository:
-
-```bash
-pkill -x MediaBar || true
-git pull
-bash scripts/build-app.sh
-open dist/MediaBar.app
-```
-
 ### Quit
 
 When no media is available, click the small MediaBar status item and select **Quit MediaBar**. You can also use Activity Monitor or run `pkill -x MediaBar` in Terminal.
