@@ -22,6 +22,7 @@ MediaBar is a lightweight native macOS app that shows what is playing and gives 
 - **Playback controls:** play, pause, skip to the previous or next track whenever the source supports those actions.
 - **Instant feedback:** the play/pause icon updates immediately, then reconciles with the actual playback state.
 - **Mute:** click the speaker icon next to the track title to mute or restore the current system output.
+- **Exit menu:** right-click the menu bar item to quit MediaBar.
 - **Compact layout:** subtle separators distinguish MediaBar from other menu bar items. When no track is available, only a small status item remains.
 
 ### Now Playing
@@ -53,14 +54,14 @@ The tab-matching implementation targets Brave, Chrome, Edge, Vivaldi and Chromiu
 
 ### Download the app (no Terminal required)
 
-Download version 1.0.0 from the [Releases/1.0.0 folder](Releases/1.0.0) once both installers have been built and published:
+Download version 1.0.1 from the [Releases/1.0.1 folder](Releases/1.0.1) after the build completes:
 
 | Mac | Download |
 | --- | --- |
-| Apple Silicon (M1 and later) | [MediaBar-arm64.dmg](https://github.com/boikomary/MediaBar/raw/refs/heads/main/Releases/1.0.0/MediaBar-arm64.dmg) |
-| Intel | [MediaBar-x86_64.dmg](https://github.com/boikomary/MediaBar/raw/refs/heads/main/Releases/1.0.0/MediaBar-x86_64.dmg) |
+| Apple Silicon (M1 and later) | [MediaBar-arm64.dmg](https://github.com/boikomary/MediaBar/raw/refs/heads/main/Releases/1.0.1/MediaBar-arm64.dmg) |
+| Intel | [MediaBar-x86_64.dmg](https://github.com/boikomary/MediaBar/raw/refs/heads/main/Releases/1.0.1/MediaBar-x86_64.dmg) |
 
-The download links become available after the first successful build. Intel compatibility has not yet been verified.
+The download links become available after the successful 1.0.1 build. The previous [1.0.0 installers](Releases/1.0.0) remain available. Intel runtime compatibility has not yet been verified.
 
 1. Open the downloaded DMG.
 2. Drag MediaBar into Applications.
@@ -98,7 +99,7 @@ The build script creates an ad-hoc signed application bundle in `dist/MediaBar.a
 
 ### Quit
 
-When no media is available, click the small MediaBar status item and select **Quit MediaBar**. You can also use Activity Monitor or run `pkill -x MediaBar` in Terminal.
+Right-click (or Control-click) MediaBar in the menu bar and select **Exit**. This closes MediaBar without stopping playback.
 
 ## Permissions and limitations
 
