@@ -9,9 +9,9 @@ MediaBar is a lightweight native macOS app that shows what is playing and gives 
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue)
 ![Status: development preview](https://img.shields.io/badge/status-development%20preview-orange)
 
-![Illustration of the MediaBar menu bar](docs/menu-bar.svg)
+![MediaBar in the macOS menu bar](docs/menu-bar-real.webp)
 
-*Illustration of the menu bar interface.*
+*Actual screenshot of MediaBar in the macOS menu bar.*
 
 ## Features
 
@@ -28,9 +28,9 @@ MediaBar is a lightweight native macOS app that shows what is playing and gives 
 
 Click the track title to open a native popover.
 
-<img src="docs/now-playing.svg" alt="Illustration of the Now Playing popover with artwork, multiline title, volume slider and playback controls" width="460">
+<img src="docs/now-playing-real.webp" alt="Screenshot of the Now Playing popover with artwork, multiline title, volume slider and playback controls" width="387">
 
-*Illustration of the popover; actual appearance follows macOS.*
+*Actual screenshot of the Now Playing popover.*
 
 | Control | What it does |
 | --- | --- |
