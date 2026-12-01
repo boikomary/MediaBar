@@ -91,7 +91,7 @@ struct Track: Decodable {
 
 final class MediaController {
     private let queue = DispatchQueue(label: "MediaBar.media")
-    private let executable = ["/opt/homebrew/bin/media-control", "/usr/local/bin/media-control"].first {
+    private let executable = [Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/media-control/bin/media-control").path, "/opt/homebrew/bin/media-control", "/usr/local/bin/media-control"].first {
         FileManager.default.isExecutableFile(atPath: $0)
     }
     var available: Bool { executable != nil }
