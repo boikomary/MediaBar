@@ -131,6 +131,7 @@ final class NowPlayingController: NSViewController {
     var onCommand: ((Int) -> Void)?
     private var track: Track?
     private var lastArtwork: String?
+    private var displayedPlaying = false
     override func loadView() {
         view = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 190))
         artwork.imageScaling = .scaleProportionallyUpOrDown
@@ -191,7 +192,7 @@ final class NowPlayingController: NSViewController {
             root.topAnchor.constraint(equalTo: view.topAnchor, constant: 12)
         ])
     }
-    func update(_ track: Track?) {
+    func update(_ track: Track?, playingOverride: Bool? = nil) {
         _ = view
         self.track = track
         song.stringValue = track?.title ?? "Nothing playing"
@@ -203,13 +204,17 @@ final class NowPlayingController: NSViewController {
         }
         previous.isEnabled = track?.supports(5) ?? false
         next.isEnabled = track?.supports(4) ?? false
-        toggle.isEnabled = track?.supports(2) == true || track?.supports(track?.playing == true ? 1 : 0) == true
-        toggle.image = NSImage(systemSymbolName: track?.playing == true ? "pause.fill" : "play.fill", accessibilityDescription: "Play or pause")
+        setPlayback(playingOverride ?? (track?.playing == true))
         let position = max(0, track?.elapsedTime ?? 0)
         let total = max(0, track?.duration ?? 0)
         progress.doubleValue = total > 0 ? min(1, position / total) : 0
         elapsed.stringValue = format(position)
         remaining.stringValue = total > 0 ? "−" + format(max(0, total - position)) : ""
+    }
+    func setPlayback(_ playing: Bool) {
+        displayedPlaying = playing
+        toggle.isEnabled = track?.supports(2) == true || track?.supports(playing ? 1 : 0) == true
+        toggle.image = NSImage(systemSymbolName: playing ? "pause.fill" : "play.fill", accessibilityDescription: "Play or pause")
     }
     private func format(_ value: Double) -> String {
         guard value.isFinite, value >= 0, value < Double(Int.max) else { return "0:00" }
@@ -218,7 +223,7 @@ final class NowPlayingController: NSViewController {
     }
     @objc private func goPrevious() { onCommand?(5) }
     @objc private func goNext() { onCommand?(4) }
-    @objc private func playPause() { onCommand?(track?.supports(2) == true ? 2 : (track?.playing == true ? 1 : 0)) }
+    @objc private func playPause() { onCommand?(track?.supports(2) == true ? 2 : (displayedPlaying ? 1 : 0)) }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -235,6 +240,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let next = NSButton()
     private var timer: Timer?
     private var refreshing = false
+    private var pendingPlayback: (playing: Bool, deadline: Date)?
+    private var playbackGeneration = 0
     private var track: Track?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -256,7 +263,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover.contentSize = NSSize(width: 340, height: 190)
         popover.contentViewController = nowPlaying
         nowPlaying.onCommand = { [weak self] id in
-            self?.media.command(id) { [weak self] in self?.render($0) }
+            if (0...2).contains(id) { self?.togglePlayback() }
+            else { self?.media.command(id) { [weak self] in self?.render($0) } }
         }
         titleButton.target = self
         titleButton.action = #selector(showMenu)
@@ -308,7 +316,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let display = hasTrack ? label : (media.available ? "♫" : "MediaBar ⚠")
         if titleButton.title != display { titleButton.title = display }
         titleButton.toolTip = hasTrack ? nil : "MediaBar"
-        if popover.isShown { nowPlaying.update(track) }
+        if let pending = pendingPlayback,
+           Date() >= pending.deadline {
+            pendingPlayback = nil
+        }
+        let playing = pendingPlayback?.playing ?? (track?.playing == true)
+        if popover.isShown { nowPlaying.update(track, playingOverride: playing) }
         leadingSeparator.isHidden = !hasTrack
         trailingSeparator.isHidden = !hasTrack
         previous.isHidden = !hasTrack
@@ -316,8 +329,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         next.isHidden = !hasTrack
         previous.isEnabled = track?.supports(5) ?? false
         next.isEnabled = track?.supports(4) ?? false
-        toggle.isEnabled = track?.supports(2) == true || track?.supports(track?.playing == true ? 1 : 0) == true
-        toggle.image = NSImage(systemSymbolName: track?.playing == true ? "pause.fill" : "play.fill", accessibilityDescription: "Play or pause")
+        updatePlaybackIcon(playing)
         let width = min(250, max(24, titleButton.intrinsicContentSize.width))
         titleButton.frame.size.width = width
         // Explicit width keeps very long titles from expanding the menu bar.
@@ -329,15 +341,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func previousTrack() { media.command(5) { [weak self] in self?.render($0) } }
     @objc private func nextTrack() { media.command(4) { [weak self] in self?.render($0) } }
     @objc private func togglePlayback() {
-        let id = track?.supports(2) == true ? 2 : (track?.playing == true ? 1 : 0)
-        media.command(id) { [weak self] in self?.render($0) }
+        guard let track else { return }
+        let current = pendingPlayback?.playing ?? (track.playing == true)
+        let desired = !current
+        let explicitID = desired ? 0 : 1
+        let id = track.supports(explicitID) ? explicitID : 2
+        guard track.supports(id) else { return }
+        playbackGeneration += 1
+        let generation = playbackGeneration
+        pendingPlayback = (desired, Date().addingTimeInterval(2))
+        updatePlaybackIcon(desired)
+        if popover.isShown { nowPlaying.setPlayback(desired) }
+        media.command(id) { [weak self] result in
+            guard let self, self.playbackGeneration == generation else { return }
+            if result?.playing == desired {
+                self.pendingPlayback = nil
+            }
+            if let result { self.render(result) }
+            // Some players publish updated metadata after the command returns.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                guard let self, self.playbackGeneration == generation else { return }
+                self.refresh()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                guard let self, self.playbackGeneration == generation else { return }
+                self.pendingPlayback = nil
+                self.refresh()
+                self.render(self.track)
+            }
+        }
+    }
+    private func updatePlaybackIcon(_ playing: Bool) {
+        toggle.isEnabled = track?.supports(2) == true || track?.supports(playing ? 1 : 0) == true
+        toggle.image = NSImage(systemSymbolName: playing ? "pause.fill" : "play.fill", accessibilityDescription: "Play or pause")
     }
     @objc private func showMenu() {
         let menu = NSMenu()
         if track != nil {
             if popover.isShown { popover.performClose(nil) }
             else {
-                nowPlaying.update(track)
+                nowPlaying.update(track, playingOverride: pendingPlayback?.playing)
                 popover.show(relativeTo: titleButton.bounds, of: titleButton, preferredEdge: .minY)
             }
             return
