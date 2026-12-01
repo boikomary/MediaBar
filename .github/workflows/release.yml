@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/release.yml'
+      - 'scripts/build-app.sh'
+concurrency:
+  group: mediabar-release
+  cancel-in-progress: true
 permissions:
   contents: write
 jobs:
@@ -29,7 +33,7 @@ jobs:
       - name: Build standalone app
         run: |
           test "$(uname -m)" = "${{ matrix.arch }}"
-          BUNDLE_MEDIA_CONTROL=1 RELEASE_VERSION=1.0.1 bash scripts/build-app.sh
+          BUNDLE_MEDIA_CONTROL=1 bash scripts/build-app.sh
       - name: Create DMG
         run: |
           mkdir -p artifacts staging
