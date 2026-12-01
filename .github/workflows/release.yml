@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/release.yml'
+      - 'scripts/build-app.sh'
 permissions:
   contents: write
 jobs:
@@ -22,6 +23,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install build dependency
         run: brew install media-control
+      - name: Inspect dependency files
+        run: |
+          PREFIX="$(cd "$(brew --prefix media-control)" && pwd -P)"
+          find "$PREFIX" -maxdepth 3 -print
       - name: Build standalone app
         run: |
           test "$(uname -m)" = "${{ matrix.arch }}"
