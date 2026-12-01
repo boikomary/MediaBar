@@ -552,6 +552,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let next = NSButton()
     private var timer: Timer?
     private var refreshing = false
+    private var contextMenuMonitor: Any?
     private var pendingPlayback: (playing: Bool, deadline: Date)?
     private var playbackGeneration = 0
     private var track: Track?
@@ -559,6 +560,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         guard let host = item.button else { return }
+        contextMenuMonitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { [weak self] event in
+            guard let self, let button = self.item.button,
+                  event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)),
+                  event.window === button.window,
+                  button.bounds.contains(button.convert(event.locationInWindow, from: nil)) else { return event }
+            self.showContextMenu(event, in: button)
+            return nil
+        }
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 4
@@ -604,6 +613,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshVolume()
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refresh(); self?.refreshVolume() }
+    }
+
+    private func showContextMenu(_ event: NSEvent, in button: NSView) {
+        if popover.isShown { popover.performClose(nil) }
+        let menu = NSMenu()
+        let exit = NSMenuItem(title: "Exit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        exit.target = NSApp
+        menu.addItem(exit)
+        NSMenu.popUpContextMenu(menu, with: event, for: button)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if let monitor = contextMenuMonitor { NSEvent.removeMonitor(monitor) }
+        timer?.invalidate()
     }
 
     private func configureSeparator(_ separator: NSBox) {
