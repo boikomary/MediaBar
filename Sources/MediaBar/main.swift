@@ -1,4 +1,72 @@
 import AppKit
+import CoreAudio
+
+// Volume controls the current default system output, not an individual browser tab.
+final class OutputVolume {
+    private var device: AudioDeviceID? {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var id = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id) == noErr, id != 0 else { return nil }
+        return id
+    }
+    private func address(_ selector: AudioObjectPropertySelector, _ element: UInt32 = kAudioObjectPropertyElementMain) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioDevicePropertyScopeOutput, mElement: element)
+    }
+    private func read<T>(_ id: AudioDeviceID, _ selector: AudioObjectPropertySelector, _ element: UInt32, _ initial: T) -> T? {
+        var property = address(selector, element)
+        var value = initial
+        var size = UInt32(MemoryLayout<T>.size)
+        let status = withUnsafeMutablePointer(to: &value) { AudioObjectGetPropertyData(id, &property, 0, nil, &size, $0) }
+        return status == noErr ? value : nil
+    }
+    private func writable(_ id: AudioDeviceID, _ selector: AudioObjectPropertySelector, _ element: UInt32) -> Bool {
+        var property = address(selector, element)
+        var result: DarwinBoolean = false
+        return AudioObjectHasProperty(id, &property) && AudioObjectIsPropertySettable(id, &property, &result) == noErr && result.boolValue
+    }
+    @discardableResult private func write<T>(_ id: AudioDeviceID, _ selector: AudioObjectPropertySelector, _ element: UInt32, _ value: T) -> Bool {
+        var property = address(selector, element)
+        var value = value
+        return withUnsafePointer(to: &value) { AudioObjectSetPropertyData(id, &property, 0, nil, UInt32(MemoryLayout<T>.size), $0) } == noErr
+    }
+    private func channels(_ id: AudioDeviceID, _ selector: AudioObjectPropertySelector) -> [UInt32] {
+        if writable(id, selector, 0) { return [0] }
+        return [1, 2].filter { writable(id, selector, $0) }
+    }
+    private var remembered: [AudioDeviceID: Float32] = [:]
+    func state() -> (level: Double, muted: Bool, available: Bool, canMute: Bool) {
+        guard let id = device else { return (0, false, false, false) }
+        let levels = channels(id, kAudioDevicePropertyVolumeScalar).compactMap { read(id, kAudioDevicePropertyVolumeScalar, $0, Float32(0)) }
+        let mutes = channels(id, kAudioDevicePropertyMute).compactMap { read(id, kAudioDevicePropertyMute, $0, UInt32(0)) }
+        let level = levels.max() ?? 0
+        return (Double(level), (!mutes.isEmpty && mutes.allSatisfy { $0 != 0 }) || (!levels.isEmpty && level == 0), !levels.isEmpty, !mutes.isEmpty || !levels.isEmpty)
+    }
+    func setLevel(_ level: Double) {
+        guard let id = device else { return }
+        let value = Float32(min(1, max(0, level)))
+        for channel in channels(id, kAudioDevicePropertyVolumeScalar) { write(id, kAudioDevicePropertyVolumeScalar, channel, value) }
+        if value > 0 {
+            remembered[id] = value
+            for channel in channels(id, kAudioDevicePropertyMute) { write(id, kAudioDevicePropertyMute, channel, UInt32(0)) }
+        }
+    }
+    func toggleMute() {
+        guard let id = device else { return }
+        let current = state()
+        guard current.canMute else { return }
+        let mutes = channels(id, kAudioDevicePropertyMute)
+        if current.muted {
+            if current.available && current.level == 0 { setLevel(Double(remembered[id] ?? 0.5)) }
+            for channel in mutes { write(id, kAudioDevicePropertyMute, channel, UInt32(0)) }
+        } else {
+            if current.level > 0 { remembered[id] = Float32(current.level) }
+            if mutes.isEmpty { setLevel(0) }
+            else { for channel in mutes { write(id, kAudioDevicePropertyMute, channel, UInt32(1)) } }
+        }
+    }
+}
+
 
 struct Track: Decodable {
     struct Command: Decodable { let id: Int; let enabled: Bool }
@@ -162,6 +230,10 @@ final class SeekSlider: NSSlider {
 
 final class NowPlayingController: NSViewController {
     private let artwork = NSImageView()
+    private let volumeSlider = SeekSlider()
+    private let volumeIcon = NSImageView()
+    var onVolume: ((Double) -> Void)?
+    var onVolumeRefresh: (() -> Void)?
     private let song = NSTextField(wrappingLabelWithString: "")
     private let artist = NSTextField(labelWithString: "")
     private let previous = NSButton()
@@ -192,7 +264,7 @@ final class NowPlayingController: NSViewController {
     }()
     private let fallbackTimestampParser = ISO8601DateFormatter()
     override func loadView() {
-        view = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 190))
+        view = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: 190))
         artwork.imageScaling = .scaleProportionallyUpOrDown
         artwork.wantsLayer = true
         artwork.layer?.cornerRadius = 8
@@ -283,11 +355,41 @@ final class NowPlayingController: NSViewController {
         root.widthAnchor.constraint(equalToConstant: 304).isActive = true
         root.spacing = 8
         root.translatesAutoresizingMaskIntoConstraints = false
+        volumeSlider.minValue = 0
+        volumeSlider.maxValue = 1
+        volumeSlider.controlSize = .small
+        volumeSlider.isContinuous = true
+        volumeSlider.target = volumeSlider
+        volumeSlider.action = #selector(SeekSlider.changed)
+        volumeSlider.setAccessibilityLabel("System output volume")
+        volumeSlider.toolTip = "System output volume"
+        volumeSlider.onPreview = { [weak self] value in self?.onVolume?(value) }
+        volumeSlider.onCommit = { [weak self] value in self?.onVolume?(value) }
+        volumeIcon.image = NSImage(systemSymbolName: "speaker.wave.2", accessibilityDescription: "Volume")
+        let volumeColumn = NSStackView(views: [volumeSlider, volumeIcon])
+        volumeColumn.orientation = .vertical
+        volumeColumn.alignment = .centerX
+        volumeColumn.spacing = 6
+        volumeColumn.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(volumeColumn)
         view.addSubview(root)
         NSLayoutConstraint.activate([
-            root.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            volumeSlider.widthAnchor.constraint(equalToConstant: 20),
+            volumeSlider.heightAnchor.constraint(equalToConstant: 104),
+            volumeIcon.widthAnchor.constraint(equalToConstant: 16),
+            volumeIcon.heightAnchor.constraint(equalToConstant: 16),
+            volumeColumn.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
+            volumeColumn.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            root.centerXAnchor.constraint(equalTo: view.centerXAnchor, constant: 20),
             root.topAnchor.constraint(equalTo: view.topAnchor, constant: 12)
         ])
+    }
+    func updateVolume(level: Double, muted: Bool, available: Bool) {
+        _ = view
+        volumeSlider.isEnabled = available
+        if !volumeSlider.isScrubbing { volumeSlider.doubleValue = muted ? 0 : level }
+        volumeIcon.image = NSImage(systemSymbolName: muted ? "speaker.slash" : "speaker.wave.2", accessibilityDescription: muted ? "Muted" : "Volume")
+        volumeSlider.toolTip = available ? "System output volume" : "Volume unavailable for this output device"
     }
     func update(_ track: Track?, playingOverride: Bool? = nil) {
         _ = view
@@ -299,7 +401,7 @@ final class NowPlayingController: NSViewController {
             let measured = song.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 200, height: 10000)).height ?? 18
             let height = max(18, ceil(measured) + 2)
             songHeight?.constant = height
-            let size = NSSize(width: 340, height: max(190, 98 + height + 22))
+            let size = NSSize(width: 380, height: max(190, 98 + height + 22))
             view.frame.size = size
             onResize?(size)
         }
@@ -353,6 +455,7 @@ final class NowPlayingController: NSViewController {
         positionTimer = timer
         RunLoop.main.add(timer, forMode: .common)
         tickPosition()
+        onVolumeRefresh?()
     }
     override func viewDidDisappear() {
         super.viewDidDisappear()
@@ -398,6 +501,8 @@ final class NowPlayingController: NSViewController {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let media = MediaController()
+    private let outputVolume = OutputVolume()
+    private let muteButton = NSButton()
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let stack = NSStackView()
     private let leadingSeparator = NSBox()
@@ -432,6 +537,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover.behavior = .transient
         popover.contentSize = NSSize(width: 340, height: 190)
         popover.contentViewController = nowPlaying
+        nowPlaying.onVolume = { [weak self] level in
+            self?.outputVolume.setLevel(level)
+            self?.refreshVolume()
+        }
+        nowPlaying.onVolumeRefresh = { [weak self] in self?.refreshVolume() }
         nowPlaying.onResize = { [weak self] size in self?.popover.contentSize = size }
         nowPlaying.onSeek = { [weak self] seconds in
             self?.media.seek(seconds) { [weak self] result in
@@ -446,13 +556,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         titleButton.action = #selector(showMenu)
         configureSeparator(leadingSeparator)
         stack.addArrangedSubview(titleButton)
+        configure(muteButton, symbol: "speaker.wave.2", action: #selector(toggleMute), label: "Mute system output")
         configure(previous, symbol: "backward.end.fill", action: #selector(previousTrack), label: "Previous")
         configure(toggle, symbol: "play.fill", action: #selector(togglePlayback), label: "Play or pause")
         configure(next, symbol: "forward.end.fill", action: #selector(nextTrack), label: "Next")
         configureSeparator(trailingSeparator)
         render(nil)
+        refreshVolume()
         refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refresh() }
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refresh(); self?.refreshVolume() }
     }
 
     private func configureSeparator(_ separator: NSBox) {
@@ -500,6 +612,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if popover.isShown { nowPlaying.update(track, playingOverride: playing) }
         leadingSeparator.isHidden = !hasTrack
         trailingSeparator.isHidden = !hasTrack
+        muteButton.isHidden = !hasTrack
         previous.isHidden = !hasTrack
         toggle.isHidden = !hasTrack
         next.isHidden = !hasTrack
@@ -511,9 +624,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Explicit width keeps very long titles from expanding the menu bar.
         titleButton.constraints.filter { $0.firstAttribute == .width }.forEach { $0.isActive = false }
         titleButton.widthAnchor.constraint(equalToConstant: width).isActive = true
-        item.length = width + (hasTrack ? 100 : 8)
+        item.length = width + (hasTrack ? 128 : 8)
     }
 
+    private func refreshVolume() {
+        let state = outputVolume.state()
+        muteButton.isEnabled = state.canMute
+        muteButton.image = NSImage(systemSymbolName: state.muted ? "speaker.slash.fill" : "speaker.wave.2", accessibilityDescription: state.muted ? "Unmute system output" : "Mute system output")
+        muteButton.toolTip = state.canMute ? (state.muted ? "Unmute system output" : "Mute system output") : "Mute unavailable for this output device"
+        if popover.isShown { nowPlaying.updateVolume(level: state.level, muted: state.muted, available: state.available) }
+    }
+    @objc private func toggleMute() {
+        outputVolume.toggleMute()
+        refreshVolume()
+    }
     @objc private func previousTrack() { media.command(5) { [weak self] in self?.render($0) } }
     @objc private func nextTrack() { media.command(4) { [weak self] in self?.render($0) } }
     @objc private func togglePlayback() {
@@ -558,6 +682,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             else {
                 nowPlaying.update(track, playingOverride: pendingPlayback?.playing)
                 popover.show(relativeTo: titleButton.bounds, of: titleButton, preferredEdge: .minY)
+                refreshVolume()
             }
             return
         }
