@@ -223,6 +223,8 @@ final class NowPlayingController: NSViewController {
         let controls = NSStackView(views: [previous, toggle, next])
         controls.orientation = .horizontal
         controls.spacing = 18
+        controls.distribution = .fillEqually
+        controls.widthAnchor.constraint(equalToConstant: 156).isActive = true
         progress.sliderType = .linear
         progress.minValue = 0
         progress.maxValue = 1
@@ -247,9 +249,21 @@ final class NowPlayingController: NSViewController {
             label.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
             label.textColor = .secondaryLabelColor
         }
-        let root = NSStackView(views: [header, controls, progress, times])
+        // Center the controls in a full-width row independently of the title and slider.
+        let controlsRow = NSView()
+        controlsRow.translatesAutoresizingMaskIntoConstraints = false
+        controls.translatesAutoresizingMaskIntoConstraints = false
+        controlsRow.addSubview(controls)
+        NSLayoutConstraint.activate([
+            controlsRow.widthAnchor.constraint(equalToConstant: 304),
+            controlsRow.heightAnchor.constraint(equalToConstant: 26),
+            controls.centerXAnchor.constraint(equalTo: controlsRow.centerXAnchor),
+            controls.centerYAnchor.constraint(equalTo: controlsRow.centerYAnchor)
+        ])
+        let root = NSStackView(views: [header, controlsRow, progress, times])
         root.orientation = .vertical
         root.alignment = .centerX
+        root.widthAnchor.constraint(equalToConstant: 304).isActive = true
         root.spacing = 8
         root.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(root)
