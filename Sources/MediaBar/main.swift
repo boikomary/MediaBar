@@ -5,6 +5,9 @@ struct Track: Decodable {
     let artworkData: String?
     let duration: Double?
     let elapsedTime: Double?
+    let timestamp: String?
+    let playbackRate: Double?
+    let contentItemIdentifier: String?
     let title: String?
     let artist: String?
     let playing: Bool?
@@ -176,6 +179,18 @@ final class NowPlayingController: NSViewController {
     private var songHeight: NSLayoutConstraint?
     var onResize: ((NSSize) -> Void)?
     private var currentTitle: String?
+    private var positionTimer: Timer?
+    private var anchorPosition: Double = 0
+    private var anchorUptime: TimeInterval = 0
+    private var clockRate: Double = 0
+    private var lastSampleKey: String?
+    private var lastTrackKey: String?
+    private let timestampParser: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    private let fallbackTimestampParser = ISO8601DateFormatter()
     override func loadView() {
         view = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 190))
         artwork.imageScaling = .scaleProportionallyUpOrDown
@@ -237,6 +252,8 @@ final class NowPlayingController: NSViewController {
         progress.onCommit = { [weak self] value in
             guard let self, self.track?.supports(24) == true else { return }
             self.seekPending = (value, Date().addingTimeInterval(2))
+            self.anchorPosition = value
+            self.anchorUptime = ProcessInfo.processInfo.systemUptime
             self.showPosition(value)
             self.onSeek?(value)
         }
@@ -300,13 +317,58 @@ final class NowPlayingController: NSViewController {
         progress.isEnabled = total > 0 && total.isFinite && track?.supports(24) == true
         guard !progress.isScrubbing else { return }
         progress.maxValue = total.isFinite && total > 0 ? total : 1
-        if let pending = seekPending,
-           abs(position - pending.position) < 2 || Date() >= pending.deadline {
+        let key = track.map { $0.contentItemIdentifier ?? $0.label }
+        let changedTrack = key != lastTrackKey
+        if changedTrack {
             seekPending = nil
+            lastSampleKey = nil
+            lastTrackKey = key
         }
-        let visible = min(progress.maxValue, seekPending?.position ?? position)
-        progress.doubleValue = visible
-        showPosition(visible)
+        let sampleKey = track.map { "\($0.timestamp ?? "")|\($0.elapsedTime ?? 0)|\($0.playing ?? false)" }
+        let uptime = ProcessInfo.processInfo.systemUptime
+        let rate = track?.playbackRate ?? 1
+        clockRate = displayedPlaying && rate.isFinite && rate > 0 ? rate : (displayedPlaying ? 1 : 0)
+        if let pending = seekPending {
+            if abs(position - pending.position) < 3 || Date() >= pending.deadline {
+                seekPending = nil
+                lastSampleKey = nil
+            }
+        }
+        if seekPending == nil && (sampleKey != lastSampleKey || changedTrack || track == nil) {
+            var age: TimeInterval = 0
+            if track?.playing == true, let stamp = track?.timestamp,
+               let date = timestampParser.date(from: stamp) ?? fallbackTimestampParser.date(from: stamp) {
+                age = max(0, Date().timeIntervalSince(date))
+            }
+            anchorPosition = position + age * (track?.playing == true ? max(0, rate) : 0)
+            anchorUptime = uptime
+            lastSampleKey = sampleKey
+        }
+        tickPosition()
+    }
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        positionTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in self?.tickPosition() }
+        positionTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        tickPosition()
+    }
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        positionTimer?.invalidate()
+        positionTimer = nil
+    }
+    private func estimatedPosition() -> Double {
+        let value = anchorPosition + max(0, ProcessInfo.processInfo.systemUptime - anchorUptime) * clockRate
+        let total = track?.duration ?? 0
+        return max(0, total.isFinite && total > 0 ? min(total, value) : value)
+    }
+    private func tickPosition() {
+        guard !progress.isScrubbing else { return }
+        let value = estimatedPosition()
+        progress.doubleValue = min(progress.maxValue, value)
+        showPosition(value)
     }
     private func showPosition(_ position: Double) {
         let total = max(0, track?.duration ?? 0)
@@ -314,6 +376,12 @@ final class NowPlayingController: NSViewController {
         remaining.stringValue = total > 0 ? "−" + format(max(0, total - position)) : ""
     }
     func setPlayback(_ playing: Bool) {
+        if displayedPlaying != playing {
+            anchorPosition = estimatedPosition()
+            anchorUptime = ProcessInfo.processInfo.systemUptime
+            let rate = track?.playbackRate ?? 1
+            clockRate = playing ? (rate.isFinite && rate > 0 ? rate : 1) : 0
+        }
         displayedPlaying = playing
         toggle.isEnabled = track?.supports(2) == true || track?.supports(playing ? 1 : 0) == true
         toggle.image = NSImage(systemSymbolName: playing ? "pause.fill" : "play.fill", accessibilityDescription: "Play or pause")
