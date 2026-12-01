@@ -2,6 +2,9 @@ import AppKit
 
 struct Track: Decodable {
     struct Command: Decodable { let id: Int; let enabled: Bool }
+    let artworkData: String?
+    let duration: Double?
+    let elapsedTime: Double?
     let title: String?
     let artist: String?
     let playing: Bool?
@@ -37,7 +40,7 @@ final class MediaController {
     }
     func refresh(_ completion: @escaping (Track?) -> Void) {
         queue.async {
-            let track = self.run(["get", "--no-artwork"]).flatMap {
+            let track = self.run(["get"]).flatMap {
                 try? JSONDecoder().decode(Track.self, from: $0)
             }
             DispatchQueue.main.async { completion(track) }
@@ -51,13 +54,182 @@ final class MediaController {
     }
 }
 
+final class MarqueeButton: NSButton {
+    private var tracking: NSTrackingArea?
+    private var scrollTimer: Timer?
+    private var hovered = false
+    private var offset: CGFloat = 0
+    private var startTime = Date()
+    private var fullText: NSAttributedString {
+        NSAttributedString(string: title, attributes: [
+            .font: font ?? NSFont.menuBarFont(ofSize: 13),
+            .foregroundColor: NSColor.labelColor
+        ])
+    }
+    override var title: String {
+        didSet {
+            if oldValue != title { resetScroll(); if hovered { beginScroll() } }
+        }
+    }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+    override func mouseEntered(with event: NSEvent) {
+        hovered = true
+        beginScroll()
+    }
+    override func mouseExited(with event: NSEvent) {
+        hovered = false
+        resetScroll()
+    }
+    private func resetScroll() {
+        scrollTimer?.invalidate()
+        scrollTimer = nil
+        offset = 0
+        needsDisplay = true
+    }
+    private func beginScroll() {
+        resetScroll()
+        guard fullText.size().width > bounds.width - 6,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        startTime = Date()
+        let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let distance = max(0, self.fullText.size().width - self.bounds.width + 6)
+            let travel = Double(distance / 35)
+            let phase = Date().timeIntervalSince(self.startTime).truncatingRemainder(dividingBy: travel + 1.6)
+            self.offset = CGFloat(min(travel, max(0, phase - 0.6))) * 35
+            self.needsDisplay = true
+        }
+        scrollTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        guard hovered, scrollTimer != nil else { super.draw(dirtyRect); return }
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(rect: bounds.insetBy(dx: 3, dy: 0)).addClip()
+        let text = fullText
+        text.draw(at: NSPoint(x: 3 - offset, y: (bounds.height - text.size().height) / 2))
+        NSGraphicsContext.restoreGraphicsState()
+    }
+}
+
+final class NowPlayingController: NSViewController {
+    private let artwork = NSImageView()
+    private let song = NSTextField(wrappingLabelWithString: "")
+    private let artist = NSTextField(labelWithString: "")
+    private let previous = NSButton()
+    private let toggle = NSButton()
+    private let next = NSButton()
+    private let progress = NSProgressIndicator()
+    private let elapsed = NSTextField(labelWithString: "")
+    private let remaining = NSTextField(labelWithString: "")
+    var onCommand: ((Int) -> Void)?
+    private var track: Track?
+    private var lastArtwork: String?
+    override func loadView() {
+        view = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 190))
+        artwork.imageScaling = .scaleProportionallyUpOrDown
+        artwork.wantsLayer = true
+        artwork.layer?.cornerRadius = 8
+        artwork.layer?.masksToBounds = true
+        artwork.widthAnchor.constraint(equalToConstant: 92).isActive = true
+        artwork.heightAnchor.constraint(equalToConstant: 92).isActive = true
+        song.font = .systemFont(ofSize: 14, weight: .semibold)
+        song.maximumNumberOfLines = 2
+        song.lineBreakMode = .byTruncatingTail
+        artist.textColor = .secondaryLabelColor
+        artist.font = .systemFont(ofSize: 11)
+        artist.lineBreakMode = .byTruncatingTail
+        let details = NSStackView(views: [song, artist])
+        details.orientation = .vertical
+        details.alignment = .leading
+        details.spacing = 4
+        let header = NSStackView(views: [artwork, details])
+        header.orientation = .horizontal
+        header.alignment = .centerY
+        header.spacing = 12
+        details.widthAnchor.constraint(equalToConstant: 200).isActive = true
+        for (button, symbol, action) in [(previous, "backward.end.fill", #selector(goPrevious)), (toggle, "play.fill", #selector(playPause)), (next, "forward.end.fill", #selector(goNext))] {
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            button.imagePosition = .imageOnly
+            button.isBordered = false
+            button.target = self
+            button.action = action
+            button.widthAnchor.constraint(equalToConstant: 40).isActive = true
+            button.heightAnchor.constraint(equalToConstant: 26).isActive = true
+        }
+        let controls = NSStackView(views: [previous, toggle, next])
+        controls.orientation = .horizontal
+        controls.spacing = 18
+        progress.style = .bar
+        progress.isIndeterminate = false
+        progress.minValue = 0
+        progress.maxValue = 1
+        progress.controlSize = .small
+        progress.widthAnchor.constraint(equalToConstant: 304).isActive = true
+        let times = NSStackView(views: [elapsed, remaining])
+        times.orientation = .horizontal
+        times.distribution = .equalSpacing
+        times.widthAnchor.constraint(equalToConstant: 304).isActive = true
+        for label in [elapsed, remaining] {
+            label.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+            label.textColor = .secondaryLabelColor
+        }
+        let root = NSStackView(views: [header, controls, progress, times])
+        root.orientation = .vertical
+        root.alignment = .centerX
+        root.spacing = 8
+        root.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(root)
+        NSLayoutConstraint.activate([
+            root.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            root.topAnchor.constraint(equalTo: view.topAnchor, constant: 12)
+        ])
+    }
+    func update(_ track: Track?) {
+        _ = view
+        self.track = track
+        song.stringValue = track?.title ?? "Nothing playing"
+        artist.stringValue = track?.artist ?? ""
+        if track?.artworkData != lastArtwork || artwork.image == nil {
+            lastArtwork = track?.artworkData
+            artwork.image = lastArtwork.flatMap { Data(base64Encoded: $0) }.flatMap { NSImage(data: $0) }
+                ?? NSImage(systemSymbolName: "music.note", accessibilityDescription: "No artwork")
+        }
+        previous.isEnabled = track?.supports(5) ?? false
+        next.isEnabled = track?.supports(4) ?? false
+        toggle.isEnabled = track?.supports(2) == true || track?.supports(track?.playing == true ? 1 : 0) == true
+        toggle.image = NSImage(systemSymbolName: track?.playing == true ? "pause.fill" : "play.fill", accessibilityDescription: "Play or pause")
+        let position = max(0, track?.elapsedTime ?? 0)
+        let total = max(0, track?.duration ?? 0)
+        progress.doubleValue = total > 0 ? min(1, position / total) : 0
+        elapsed.stringValue = format(position)
+        remaining.stringValue = total > 0 ? "−" + format(max(0, total - position)) : ""
+    }
+    private func format(_ value: Double) -> String {
+        guard value.isFinite, value >= 0, value < Double(Int.max) else { return "0:00" }
+        let seconds = Int(value)
+        return seconds >= 3600 ? String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60) : String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+    @objc private func goPrevious() { onCommand?(5) }
+    @objc private func goNext() { onCommand?(4) }
+    @objc private func playPause() { onCommand?(track?.supports(2) == true ? 2 : (track?.playing == true ? 1 : 0)) }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let media = MediaController()
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let stack = NSStackView()
     private let leadingSeparator = NSBox()
     private let trailingSeparator = NSBox()
-    private let titleButton = NSButton()
+    private let titleButton = MarqueeButton()
+    private let popover = NSPopover()
+    private let nowPlaying = NowPlayingController()
     private let previous = NSButton()
     private let toggle = NSButton()
     private let next = NSButton()
@@ -80,6 +252,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         titleButton.isBordered = false
         titleButton.font = .menuBarFont(ofSize: 13)
         titleButton.lineBreakMode = .byTruncatingTail
+        popover.behavior = .transient
+        popover.contentSize = NSSize(width: 340, height: 190)
+        popover.contentViewController = nowPlaying
+        nowPlaying.onCommand = { [weak self] id in
+            self?.media.command(id) { [weak self] in self?.render($0) }
+        }
         titleButton.target = self
         titleButton.action = #selector(showMenu)
         configureSeparator(leadingSeparator)
@@ -127,8 +305,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.track = track
         let label = track?.label ?? ""
         let hasTrack = !label.isEmpty
-        titleButton.title = hasTrack ? label : (media.available ? "♫" : "MediaBar ⚠")
-        titleButton.toolTip = hasTrack ? label : "MediaBar"
+        let display = hasTrack ? label : (media.available ? "♫" : "MediaBar ⚠")
+        if titleButton.title != display { titleButton.title = display }
+        titleButton.toolTip = hasTrack ? nil : "MediaBar"
+        if popover.isShown { nowPlaying.update(track) }
         leadingSeparator.isHidden = !hasTrack
         trailingSeparator.isHidden = !hasTrack
         previous.isHidden = !hasTrack
@@ -154,6 +334,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func showMenu() {
         let menu = NSMenu()
+        if track != nil {
+            if popover.isShown { popover.performClose(nil) }
+            else {
+                nowPlaying.update(track)
+                popover.show(relativeTo: titleButton.bounds, of: titleButton, preferredEdge: .minY)
+            }
+            return
+        }
         let info = NSMenuItem(title: track?.label ?? (media.available ? "Nothing playing" : "Install media-control with Homebrew"), action: nil, keyEquivalent: "")
         menu.addItem(info)
         menu.addItem(.separator())
