@@ -51,16 +51,26 @@ The tab-matching implementation targets Brave, Chrome, Edge, Vivaldi and Chromiu
 
 ## Installation
 
-MediaBar is currently a **development preview**. There is no signed/notarized installer or published DMG yet.
+### Download the app (no Terminal required)
 
-### Requirements
+Visit [GitHub Releases](https://github.com/boikomary/MediaBar/releases) and download the DMG for your Mac when a build is available. Choose `arm64` for Apple Silicon; Intel builds are not yet verified.
+
+1. Open the downloaded DMG.
+2. Drag MediaBar into Applications.
+3. Open MediaBar from Applications. The app appears in the menu bar.
+
+The packaged app includes media-control; no Homebrew or Xcode installation is required. Preview builds are ad-hoc signed, not Apple-notarized. macOS may block the first launch; review the warning and, if you trust the download, approve it in System Settings → Privacy & Security. Only download from this repository.
+
+### Build from source (optional)
+
+#### Developer requirements
 
 - macOS (the Swift package targets macOS 13 or later; end-to-end compatibility across versions is not yet verified).
 - Xcode or Xcode Command Line Tools.
 - [Homebrew](https://brew.sh/).
 - [media-control](https://github.com/ungive/media-control), installed separately.
 
-### Build and run
+#### Build and run
 
 Install the dependency:
 
@@ -121,4 +131,4 @@ Issues, feedback and pull requests are welcome. When reporting a problem, includ
 
 MediaBar is available under the [MIT License](LICENSE).
 
-The separately installed [media-control](https://github.com/ungive/media-control) dependency is distributed under its own license.
+The separately installed or bundled [media-control](https://github.com/ungive/media-control) dependency is distributed under its own license.
