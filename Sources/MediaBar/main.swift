@@ -231,7 +231,8 @@ final class SeekSlider: NSSlider {
 final class NowPlayingController: NSViewController {
     private let artwork = NSImageView()
     private let volumeSlider = SeekSlider(frame: NSRect(x: 0, y: 0, width: 20, height: 104))
-    private let volumeIcon = NSImageView()
+    private let volumeIcon = NSButton()
+    var onMute: (() -> Void)?
     var onVolume: ((Double) -> Void)?
     var onVolumeRefresh: (() -> Void)?
     private let song = NSTextField(wrappingLabelWithString: "")
@@ -367,7 +368,11 @@ final class NowPlayingController: NSViewController {
         volumeSlider.toolTip = "System output volume"
         volumeSlider.onPreview = { [weak self] value in self?.onVolume?(value) }
         volumeSlider.onCommit = { [weak self] value in self?.onVolume?(value) }
-        volumeIcon.image = NSImage(systemSymbolName: "speaker.wave.2", accessibilityDescription: "Volume")
+        volumeIcon.isBordered = false
+        volumeIcon.imagePosition = .imageOnly
+        volumeIcon.target = self
+        volumeIcon.action = #selector(muteVolume)
+        volumeIcon.image = NSImage(systemSymbolName: "speaker.wave.2", accessibilityDescription: "Mute system output")
         let volumeColumn = NSStackView(views: [volumeSlider, volumeIcon])
         volumeColumn.orientation = .vertical
         volumeColumn.alignment = .centerX
@@ -386,9 +391,12 @@ final class NowPlayingController: NSViewController {
             root.topAnchor.constraint(equalTo: view.topAnchor, constant: 12)
         ])
     }
-    func updateVolume(level: Double, muted: Bool, available: Bool) {
+    @objc private func muteVolume() { onMute?() }
+    func updateVolume(level: Double, muted: Bool, available: Bool, canMute: Bool) {
         _ = view
         volumeSlider.isEnabled = available
+        volumeIcon.isEnabled = canMute
+        volumeIcon.toolTip = muted ? "Unmute system output" : "Mute system output"
         if !volumeSlider.isScrubbing { volumeSlider.doubleValue = muted ? 0 : level }
         volumeIcon.image = NSImage(systemSymbolName: muted ? "speaker.slash" : "speaker.wave.2", accessibilityDescription: muted ? "Muted" : "Volume")
         volumeSlider.toolTip = available ? "System output volume" : "Volume unavailable for this output device"
@@ -543,6 +551,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.outputVolume.setLevel(level)
             self?.refreshVolume()
         }
+        nowPlaying.onMute = { [weak self] in self?.toggleMute() }
         nowPlaying.onVolumeRefresh = { [weak self] in self?.refreshVolume() }
         nowPlaying.onResize = { [weak self] size in self?.popover.contentSize = size }
         nowPlaying.onSeek = { [weak self] seconds in
@@ -634,7 +643,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         muteButton.isEnabled = state.canMute
         muteButton.image = NSImage(systemSymbolName: state.muted ? "speaker.slash.fill" : "speaker.wave.2", accessibilityDescription: state.muted ? "Unmute system output" : "Mute system output")
         muteButton.toolTip = state.canMute ? (state.muted ? "Unmute system output" : "Mute system output") : "Mute unavailable for this output device"
-        if popover.isShown { nowPlaying.updateVolume(level: state.level, muted: state.muted, available: state.available) }
+        if popover.isShown { nowPlaying.updateVolume(level: state.level, muted: state.muted, available: state.available, canMute: state.canMute) }
     }
     @objc private func toggleMute() {
         outputVolume.toggleMute()
