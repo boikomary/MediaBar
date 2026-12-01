@@ -65,7 +65,7 @@ final class MarqueeButton: NSButton {
     private var scrollTimer: Timer?
     private var hovered = false
     private var offset: CGFloat = 0
-    private var startTime = Date()
+    private var startTime: TimeInterval = 0
     private var fullText: NSAttributedString {
         NSAttributedString(string: title, attributes: [
             .font: font ?? NSFont.menuBarFont(ofSize: 13),
@@ -85,6 +85,7 @@ final class MarqueeButton: NSButton {
         tracking = area
     }
     override func mouseEntered(with event: NSEvent) {
+        guard !hovered else { return }
         hovered = true
         beginScroll()
     }
@@ -102,24 +103,45 @@ final class MarqueeButton: NSButton {
         resetScroll()
         guard fullText.size().width > bounds.width - 6,
               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-        startTime = Date()
-        let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+        startTime = ProcessInfo.processInfo.systemUptime
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
             guard let self else { return }
             let distance = max(0, self.fullText.size().width - self.bounds.width + 6)
-            let travel = Double(distance / 35)
-            let phase = Date().timeIntervalSince(self.startTime).truncatingRemainder(dividingBy: travel + 1.6)
-            self.offset = CGFloat(min(travel, max(0, phase - 0.6))) * 35
+            guard distance > 0 else { return }
+            let travel = max(0.35, Double(distance / 35))
+            let phase = (ProcessInfo.processInfo.systemUptime - self.startTime)
+                .truncatingRemainder(dividingBy: 2 * travel + 1.6)
+            // Ease into motion and glide back instead of jumping to the start.
+            let fraction: Double
+            if phase < 0.6 { fraction = 0 }
+            else if phase < 0.6 + travel { fraction = (phase - 0.6) / travel }
+            else if phase < 1.6 + travel { fraction = 1 }
+            else { fraction = 1 - (phase - 1.6 - travel) / travel }
+            let t = min(1, max(0, fraction))
+            self.offset = distance * CGFloat(t * t * (3 - 2 * t))
             self.needsDisplay = true
         }
         scrollTimer = timer
         RunLoop.main.add(timer, forMode: .common)
     }
     override func draw(_ dirtyRect: NSRect) {
-        guard hovered, scrollTimer != nil else { super.draw(dirtyRect); return }
-        NSGraphicsContext.saveGraphicsState()
-        NSBezierPath(rect: bounds.insetBy(dx: 3, dy: 0)).addClip()
+        // Use the same font, baseline and left inset in both states.
+        // Never switch from the native button renderer to a custom renderer on hover.
         let text = fullText
-        text.draw(at: NSPoint(x: 3 - offset, y: (bounds.height - text.size().height) / 2))
+        let rect = bounds.insetBy(dx: 3, dy: 0)
+        guard rect.width > 0 else { return }
+        let y = bounds.midY - text.size().height / 2
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(rect: rect).addClip()
+        if hovered && scrollTimer != nil && offset > 0 {
+            text.draw(at: NSPoint(x: rect.minX - offset, y: y))
+        } else {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineBreakMode = .byTruncatingTail
+            let truncated = NSMutableAttributedString(attributedString: text)
+            truncated.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: truncated.length))
+            truncated.draw(in: NSRect(x: rect.minX, y: y, width: rect.width, height: ceil(text.size().height)))
+        }
         NSGraphicsContext.restoreGraphicsState()
     }
 }
