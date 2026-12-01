@@ -2,8 +2,9 @@ name: Release MediaBar
 on:
   workflow_dispatch:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+    paths:
+      - '.github/workflows/release.yml'
 permissions:
   contents: write
 jobs:
@@ -27,30 +28,33 @@ jobs:
           BUNDLE_MEDIA_CONTROL=1 bash scripts/build-app.sh
       - name: Create DMG
         run: |
-          mkdir -p releases staging
+          mkdir -p artifacts staging
           ditto dist/MediaBar.app staging/MediaBar.app
           ln -s /Applications staging/Applications
-          hdiutil create -volname MediaBar -srcfolder staging -ov -format UDZO "releases/MediaBar-${{ matrix.arch }}.dmg"
-          hdiutil verify "releases/MediaBar-${{ matrix.arch }}.dmg"
+          hdiutil create -volname MediaBar -srcfolder staging -ov -format UDZO "artifacts/MediaBar-${{ matrix.arch }}.dmg"
+          hdiutil verify "artifacts/MediaBar-${{ matrix.arch }}.dmg"
       - uses: actions/upload-artifact@v4
         with:
           name: MediaBar-${{ matrix.arch }}
-          path: releases/*.dmg
+          path: artifacts/*.dmg
   publish:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: actions/download-artifact@v4
         with:
-          path: releases
+          path: Releases/1.0.0
           merge-multiple: true
-      - name: Publish GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+      - name: Commit both installers
         run: |
-          TAG="${GITHUB_REF_NAME}"
-          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
-            TAG="v0.1.0-preview.${GITHUB_RUN_NUMBER}"
-          fi
-          gh release create "$TAG" releases/*.dmg --target "$GITHUB_SHA" --prerelease --title "MediaBar $TAG" --notes "Development preview. Download the DMG for your Mac, drag MediaBar into Applications and open it. Includes media-control. This build is ad-hoc signed, not Apple-notarized; macOS may require approval in System Settings > Privacy & Security."
+          test -s Releases/1.0.0/MediaBar-arm64.dmg
+          test -s Releases/1.0.0/MediaBar-x86_64.dmg
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f Releases/1.0.0/*.dmg
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Add MediaBar 1.0.0 DMG installers"
+          git push origin main
