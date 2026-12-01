@@ -1,0 +1,56 @@
+name: Release MediaBar
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependency
+        run: brew install media-control
+      - name: Build standalone app
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          BUNDLE_MEDIA_CONTROL=1 bash scripts/build-app.sh
+      - name: Create DMG
+        run: |
+          mkdir -p releases staging
+          ditto dist/MediaBar.app staging/MediaBar.app
+          ln -s /Applications staging/Applications
+          hdiutil create -volname MediaBar -srcfolder staging -ov -format UDZO "releases/MediaBar-${{ matrix.arch }}.dmg"
+          hdiutil verify "releases/MediaBar-${{ matrix.arch }}.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MediaBar-${{ matrix.arch }}
+          path: releases/*.dmg
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: releases
+          merge-multiple: true
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+            TAG="v0.1.0-preview.${GITHUB_RUN_NUMBER}"
+          fi
+          gh release create "$TAG" releases/*.dmg --target "$GITHUB_SHA" --prerelease --title "MediaBar $TAG" --notes "Development preview. Download the DMG for your Mac, drag MediaBar into Applications and open it. Includes media-control. This build is ad-hoc signed, not Apple-notarized; macOS may require approval in System Settings > Privacy & Security."
