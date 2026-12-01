@@ -133,15 +133,9 @@ final class MarqueeButton: NSButton {
         let y = bounds.midY - text.size().height / 2
         NSGraphicsContext.saveGraphicsState()
         NSBezierPath(rect: rect).addClip()
-        if hovered && scrollTimer != nil && offset > 0 {
-            text.draw(at: NSPoint(x: rect.minX - offset, y: y))
-        } else {
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.lineBreakMode = .byTruncatingTail
-            let truncated = NSMutableAttributedString(attributedString: text)
-            truncated.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: truncated.length))
-            truncated.draw(in: NSRect(x: rect.minX, y: y, width: rect.width, height: ceil(text.size().height)))
-        }
+        // Draw the identical, unmodified glyph run in every state.
+        // Hover changes only its horizontal translation; clipping stays fixed.
+        text.draw(at: NSPoint(x: rect.minX - offset, y: y))
         NSGraphicsContext.restoreGraphicsState()
     }
 }
