@@ -76,6 +76,7 @@ struct Track: Decodable {
     let timestamp: String?
     let playbackRate: Double?
     let contentItemIdentifier: String?
+    let bundleIdentifier: String?
     let title: String?
     let artist: String?
     let playing: Bool?
@@ -228,11 +229,21 @@ final class SeekSlider: NSSlider {
     }
 }
 
+// The transparent header button keeps the artwork and text layout unchanged.
+final class SourceHeaderButton: NSButton {
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+}
+
 final class NowPlayingController: NSViewController {
     private let artwork = NSImageView()
     private let volumeSlider = SeekSlider(frame: NSRect(x: 0, y: 0, width: 20, height: 104))
     private let volumeIcon = NSButton()
     var onMute: (() -> Void)?
+    var onOpenSource: (() -> Void)?
+    private let sourceButton = SourceHeaderButton()
     var onVolume: ((Double) -> Void)?
     var onVolumeRefresh: (() -> Void)?
     private let song = NSTextField(wrappingLabelWithString: "")
@@ -299,6 +310,20 @@ final class NowPlayingController: NSViewController {
         header.alignment = .centerY
         header.spacing = 12
         details.widthAnchor.constraint(equalToConstant: 200).isActive = true
+        sourceButton.isBordered = false
+        sourceButton.title = ""
+        sourceButton.target = self
+        sourceButton.action = #selector(openSource)
+        sourceButton.toolTip = "Open playing source"
+        sourceButton.setAccessibilityLabel("Open playing source")
+        sourceButton.translatesAutoresizingMaskIntoConstraints = false
+        header.addSubview(sourceButton, positioned: .above, relativeTo: nil)
+        NSLayoutConstraint.activate([
+            sourceButton.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            sourceButton.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            sourceButton.topAnchor.constraint(equalTo: header.topAnchor),
+            sourceButton.bottomAnchor.constraint(equalTo: header.bottomAnchor)
+        ])
         for (button, symbol, action) in [(previous, "backward.end.fill", #selector(goPrevious)), (toggle, "play.fill", #selector(playPause)), (next, "forward.end.fill", #selector(goNext))] {
             button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             button.imagePosition = .imageOnly
@@ -391,6 +416,7 @@ final class NowPlayingController: NSViewController {
             root.topAnchor.constraint(equalTo: view.topAnchor, constant: 12)
         ])
     }
+    @objc private func openSource() { onOpenSource?() }
     @objc private func muteVolume() { onMute?() }
     func updateVolume(level: Double, muted: Bool, available: Bool, canMute: Bool) {
         _ = view
@@ -404,6 +430,7 @@ final class NowPlayingController: NSViewController {
     func update(_ track: Track?, playingOverride: Bool? = nil) {
         _ = view
         self.track = track
+        sourceButton.isEnabled = track?.bundleIdentifier != nil
         let title = track?.title ?? "Nothing playing"
         if currentTitle != title {
             currentTitle = title
@@ -551,6 +578,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.outputVolume.setLevel(level)
             self?.refreshVolume()
         }
+        nowPlaying.onOpenSource = { [weak self] in self?.openPlayingSource() }
         nowPlaying.onMute = { [weak self] in self?.toggleMute() }
         nowPlaying.onVolumeRefresh = { [weak self] in self?.refreshVolume() }
         nowPlaying.onResize = { [weak self] size in self?.popover.contentSize = size }
@@ -686,6 +714,77 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         toggle.isEnabled = track?.supports(2) == true || track?.supports(playing ? 1 : 0) == true
         toggle.image = NSImage(systemSymbolName: playing ? "pause.fill" : "play.fill", accessibilityDescription: "Play or pause")
     }
+    private func openPlayingSource() {
+        guard let track, let bundle = track.bundleIdentifier,
+              let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first else { return }
+        popover.performClose(nil)
+        let browsers: Set<String> = ["com.brave.Browser", "com.google.Chrome", "com.microsoft.edgemac", "com.vivaldi.Vivaldi", "org.chromium.Chromium"]
+        guard browsers.contains(bundle), let title = track.title, !title.isEmpty else {
+            app.activate(options: [])
+            return
+        }
+        // AppleScript arguments are passed separately, never interpolated into script source.
+        let script = """
+        on run argv
+            set mediaTitle to item 1 of argv
+            set browserID to item 2 of argv
+            using terms from application "Google Chrome"
+                tell application id browserID
+                    set bestWindow to missing value
+                    set bestIndex to 0
+                    set bestScore to 0
+                    set tied to false
+                    repeat with w in windows
+                        set tabIndex to 0
+                        repeat with t in tabs of w
+                            set tabIndex to tabIndex + 1
+                            set tabTitle to title of t
+                            set score to 0
+                            ignoring case
+                                if tabTitle is mediaTitle then
+                                    set score to 2
+                                else if tabTitle contains mediaTitle then
+                                    set score to 1
+                                end if
+                            end ignoring
+                            if score > bestScore then
+                                set bestScore to score
+                                set bestWindow to w
+                                set bestIndex to tabIndex
+                                set tied to false
+                            else if score > 0 and score = bestScore then
+                                set tied to true
+                            end if
+                        end repeat
+                    end repeat
+                    if bestScore > 0 and not tied then
+                        set active tab index of bestWindow to bestIndex
+                        set index of bestWindow to 1
+                    end if
+                    activate
+                end tell
+            end using terms from
+        end run
+        """
+        // Compile against the installed target browser's dictionary rather than requiring Chrome.
+        let names = ["com.brave.Browser": "Brave Browser", "com.google.Chrome": "Google Chrome", "com.microsoft.edgemac": "Microsoft Edge", "com.vivaldi.Vivaldi": "Vivaldi", "org.chromium.Chromium": "Chromium"]
+        guard let name = names[bundle] else { app.activate(options: []); return }
+        let source = script.replacingOccurrences(of: "Google Chrome", with: name)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            process.arguments = ["-e", source, title, bundle]
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            do {
+                try process.run()
+                process.waitUntilExit()
+                if process.terminationStatus == 0 { return }
+            } catch {}
+            DispatchQueue.main.async { app.activate(options: []) }
+        }
+    }
+
     @objc private func showMenu() {
         let menu = NSMenu()
         if track != nil {
